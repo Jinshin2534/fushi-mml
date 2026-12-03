@@ -3,3 +3,4 @@ dist
 .vercel
 .env*.local
 mml_lib.h
+.env*
