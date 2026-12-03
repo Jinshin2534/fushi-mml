@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ふしMML — 曲や歌をMMLに</title>
+<meta name="description" content="歌・ハミング・楽器の録音、音声ファイル、MIDIファイルから、授業の mml_lib で鳴る MML と C のコードを作ります。" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23161616'/><path d='M6 3v7.5a2 2 0 1 0 1 1.7V6l5-1v4.5a2 2 0 1 0 1 1.7V2z' fill='%23ffd75f'/></svg>" />
+<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<header class="top">
+  <h1>ふし<span>MML</span></h1>
+  <p>歌・楽器・曲・MIDI から、授業の <code>mml_lib.h</code> で鳴る MML を作る</p>
+</header>
+
+<main class="layout">
+  <section class="panel src">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="rec" class="on">🎤 録音する</button>
+      <button role="tab" data-tab="audio">🎵 音声ファイル</button>
+      <button role="tab" data-tab="midi">🎹 MIDI</button>
+    </div>
+
+    <div class="tabpane" id="pane-rec">
+      <p class="lead">歌・ハミング・口笛・楽器（1音ずつ）を録音すると、音符にします。</p>
+      <div class="row">
+        <label class="field">テンポ <input id="recBpm" type="number" min="40" max="240" value="100" /> BPM</label>
+        <label class="field">拍子 <select id="recMeter"><option value="4">4/4</option><option value="3">3/4</option></select></label>
+      </div>
+      <label class="check"><input id="metro" type="checkbox" checked /> メトロノームを鳴らす（1小節数えてから録音。イヤホン推奨）</label>
+      <div class="row big">
+        <button id="recBtn" class="btn rec">● 録音</button>
+        <div class="recinfo">
+          <div class="meter"><i id="level"></i></div>
+          <div id="recStatus" class="dim">まだ録音していません</div>
+        </div>
+      </div>
+      <div id="beatDots" class="beats" hidden></div>
+    </div>
+
+    <div class="tabpane" id="pane-audio" hidden>
+      <p class="lead">mp3・wav・m4a など。伴奏入りの曲は、真ん中から聞こえる声（主旋律）を拾います。</p>
+      <label class="btn primary">音声ファイルをえらぶ<input id="audioFile" type="file" accept="audio/*,video/mp4" hidden /></label>
+      <div id="audioBox" hidden>
+        <audio id="audioEl" controls></audio>
+        <div class="seg" id="modeSeg">
+          <button data-v="song" class="on">伴奏入りの曲</button>
+          <button data-v="solo">1つの音だけ（歌・楽器）</button>
+        </div>
+        <div class="row">
+          <label class="field">使うところ <input id="rangeA" type="number" min="0" step="0.5" value="0" /> 秒 〜 <input id="rangeB" type="number" min="0" step="0.5" value="30" /> 秒</label>
+          <button id="rangeFromPlayer" class="btn ghost small" title="プレーヤーの今の位置を開始にする">今の位置から</button>
+        </div>
+        <button id="analyzeAudio" class="btn primary">この範囲を MML にする</button>
+        <p class="hint">長い曲は、テーマにしたいサビなど 10〜30秒くらいにしぼると、きれいに取れます。</p>
+      </div>
+    </div>
+
+    <div class="tabpane" id="pane-midi" hidden>
+      <p class="lead">.mid ファイルなら、音の高さと長さがそのまま正確に取れます。</p>
+      <label class="btn primary">MIDI ファイルをえらぶ<input id="midiFile" type="file" accept=".mid,.midi,audio/midi" hidden /></label>
+      <div id="midiBox" hidden>
+        <label class="field">使うパート <select id="midiTrack"></select></label>
+        <p class="hint">和音は一番上の音だけ残します（mml_lib は1度に1音）。</p>
+      </div>
+    </div>
+
+    <div class="demo">
+      <button id="demo" class="btn ghost small">見本: 教材のジングルを耳コピしてみる</button>
+    </div>
+    <div id="progress" class="progress" hidden><i></i><span></span></div>
+    <p id="err" class="err" hidden></p>
+  </section>
+
+  <section class="panel result" id="result" hidden>
+    <div class="rollwrap"><canvas id="roll"></canvas></div>
+    <div class="playbar">
+      <button id="playMML" class="btn primary">▶ MMLの音</button>
+      <button id="playOrig" class="btn">▶ 元の音</button>
+      <button id="playBoth" class="btn">▶ 重ねて聞く</button>
+      <button id="stop" class="btn ghost">■</button>
+      <span id="summary" class="dim"></span>
+    </div>
+
+    <div class="settings">
+      <div class="set">
+        <span class="lbl">テンポ</span>
+        <input id="bpm" type="number" min="30" max="300" step="1" />
+        <button class="btn ghost small" id="bpmHalf">÷2</button>
+        <button class="btn ghost small" id="bpmDouble">×2</button>
+        <button class="btn ghost small" id="bpmAuto">自動</button>
+      </div>
+      <div class="set">
+        <span class="lbl">1拍目</span>
+        <button class="btn ghost small" id="offL">◀ 早く</button>
+        <button class="btn ghost small" id="offR">おそく ▶</button>
+        <span class="dim small" id="offInfo"></span>
+      </div>
+      <div class="set">
+        <span class="lbl">拍子</span>
+        <div class="seg mini" data-key="beatsPerBar"><button data-v="4">4/4</button><button data-v="3">3/4</button></div>
+        <span class="lbl">細かさ</span>
+        <div class="seg mini" data-key="div"><button data-v="2">8分</button><button data-v="4">16分</button></div>
+      </div>
+      <div class="set">
+        <span class="lbl">高さ</span>
+        <button class="btn ghost small" id="trDown">−半音</button>
+        <button class="btn ghost small" id="trUp">＋半音</button>
+        <button class="btn ghost small" id="ocDown">−1オクターブ</button>
+        <button class="btn ghost small" id="ocUp">＋1オクターブ</button>
+        <span class="dim small" id="trInfo"></span>
+      </div>
+      <div class="set">
+        <span class="lbl">音色</span>
+        <select id="tone"></select>
+        <span class="lbl">Q</span><input id="q" type="number" min="1" max="8" />
+        <span class="lbl">V</span><input id="vol" type="number" min="0" max="15" />
+      </div>
+      <div class="set">
+        <label class="check inline"><input id="flat" type="checkbox" /> ♭で書く（B- など）</label>
+        <label class="check inline"><input id="fillGaps" type="checkbox" checked /> 短い休みを詰める</label>
+      </div>
+    </div>
+
+    <div class="outhead">
+      <div class="seg" id="kindSeg">
+        <button data-v="kadai" class="on">kadai.c の ① に貼る</button>
+        <button data-v="single">これだけで鳴る .c</button>
+        <button data-v="mml">MML だけ</button>
+      </div>
+      <div class="row">
+        <button id="copy" class="btn primary">コピー</button>
+        <button id="saveC" class="btn">.c を保存</button>
+        <button id="saveWav" class="btn">.wav を保存</button>
+      </div>
+    </div>
+    <pre id="code" class="code" tabindex="0"></pre>
+    <details class="edit">
+      <summary>MML を手で直す（1行 = 1小節）</summary>
+      <textarea id="mmlEdit" spellcheck="false" rows="8"></textarea>
+      <div class="row">
+        <span id="editState" class="dim small"></span>
+        <button id="regen" class="btn ghost small">設定から作り直す</button>
+      </div>
+    </details>
+  </section>
+</main>
+<footer class="foot">音はブラウザの中だけで処理し、どこにも送りません。鳴る音は授業の mml_lib.h と同じ作り方です。</footer>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
